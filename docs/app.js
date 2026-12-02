@@ -502,8 +502,135 @@ function calculateForecast(event) {
   </ul>`;
 }
 
+function readSystemInputs() {
+  return {
+    power: Math.min(Math.max(Number($("#system-power").value) || 0, 50), 20000),
+    hours: Math.min(Math.max(Number($("#system-hours").value) || 0, 100), 6000),
+    duration: Math.min(Math.max(Number($("#system-duration").value) || 0, 1), 18),
+    efficiency: Math.min(Math.max((Number($("#system-efficiency").value) || 0) / 100, .4), .95),
+    compression: Math.min(Math.max((Number($("#system-compression").value) || 0) / 100, 0), .8)
+  };
+}
+
+function systemPriceDays() {
+  const grouped = new Map();
+  pricesInSelection().forEach(row => {
+    const day = row.datetime.slice(0, 10);
+    if (!grouped.has(day)) grouped.set(day, []);
+    grouped.get(day).push({ price: Number(row.price), datetime: row.datetime });
+  });
+  return grouped;
+}
+
+function buildSystemCandidates(cfg) {
+  const candidates = [];
+  systemPriceDays().forEach((items, day) => {
+    const valid = items.filter(item => Number.isFinite(item.price));
+    if (valid.length < 8) return;
+    const maxCycles = Math.max(1, Math.floor(24 / (cfg.duration + cfg.duration / cfg.efficiency)));
+    const excluded = new Set();
+    for (let cycle = 0; cycle < maxCycles; cycle += 1) {
+      const useful = cfg.power * cfg.duration;
+      const pumpNeed = useful / cfg.efficiency;
+      const pumped = weightedDispatch(valid, pumpNeed, cfg.power, true, excluded);
+      pumped.used.forEach(index => excluded.add(index));
+      const generated = weightedDispatch(valid, useful, cfg.power, false, excluded);
+      generated.used.forEach(index => excluded.add(index));
+      if (pumped.energy <= 0 || generated.energy <= 0) break;
+      const buy = pumped.value / pumped.energy;
+      const sell = generated.value / generated.energy;
+      const margin = generated.value - pumped.value;
+      if (!Number.isFinite(margin)) break;
+      candidates.push({ day, month: day.slice(0, 7), generation: generated.energy, pumping: pumped.energy, buy, sell, margin });
+    }
+  });
+  return candidates;
+}
+
+function selectSystemCycles(candidates, cfg, years) {
+  const targetGeneration = cfg.power * cfg.hours * years;
+  let remaining = targetGeneration;
+  const selected = [];
+  [...candidates].sort((a, b) => (b.margin / b.generation) - (a.margin / a.generation)).forEach(candidate => {
+    if (remaining <= 1e-6) return;
+    const share = Math.min(1, remaining / candidate.generation);
+    selected.push({ ...candidate, share, generation: candidate.generation * share, pumping: candidate.pumping * share, margin: candidate.margin * share });
+    remaining -= candidate.generation * share;
+  });
+  return { selected, targetGeneration, unmetGeneration: Math.max(remaining, 0) };
+}
+
+function systemMargin(selected, compression) {
+  let generation = 0, pumping = 0, buyValue = 0, sellValue = 0, margin = 0;
+  selected.forEach(cycle => {
+    const midpoint = (cycle.buy + cycle.sell) / 2;
+    const buy = midpoint + (cycle.buy - midpoint) * (1 - compression);
+    const sell = midpoint + (cycle.sell - midpoint) * (1 - compression);
+    generation += cycle.generation;
+    pumping += cycle.pumping;
+    buyValue += cycle.pumping * buy;
+    sellValue += cycle.generation * sell;
+    margin += cycle.generation * sell - cycle.pumping * buy;
+  });
+  return { generation, pumping, margin, buy: buyValue / Math.max(pumping, 1), sell: sellValue / Math.max(generation, 1) };
+}
+
+function formatTwh(mwh) {
+  return `${formatNumber(mwh / 1e6, 2)} TWh`;
+}
+
+function renderSystem(event) {
+  if (event) event.preventDefault();
+  if (!DATA || !$("#system-form")) return;
+  const cfg = readSystemInputs();
+  const days = systemPriceDays();
+  const years = Math.max(days.size / 365.25, 1 / 365.25);
+  const candidates = buildSystemCandidates(cfg);
+  const selection = selectSystemCycles(candidates, cfg, years);
+  const raw = systemMargin(selection.selected, 0);
+  const compressed = systemMargin(selection.selected, cfg.compression);
+  const annual = value => value / years;
+  const achievedHours = annual(compressed.generation) / cfg.power;
+  const ratio = compressed.generation / Math.max(selection.targetGeneration, 1);
+  const monthly = new Map();
+  selection.selected.forEach(cycle => {
+    const row = monthly.get(cycle.month) || { generation: 0, pumping: 0 };
+    row.generation += cycle.generation; row.pumping += cycle.pumping;
+    monthly.set(cycle.month, row);
+  });
+  const months = [...monthly.keys()].sort();
+  const sensitivities = [...new Set([0, .05, .10, .15, .20, .30, .40, cfg.compression])].sort((a, b) => a - b);
+  const selectedLabel = `${formatMonth(state.start)} – ${formatMonth(state.end)}`;
+
+  $("#system-kpis").innerHTML = [
+    kpiCard("Generación adicional", formatTwh(annual(compressed.generation)), `${formatNumber(achievedHours, 0)} h equivalentes/año`, COLORS.teal, "↗"),
+    kpiCard("Energía absorbida", formatTwh(annual(compressed.pumping)), `${formatNumber(annual(compressed.pumping - compressed.generation) / 1e6, 2)} TWh de pérdidas`, COLORS.purple, "⇣"),
+    kpiCard("Margen de energía", `${formatCompact(annual(compressed.margin))} €`, `${formatNumber(annual(compressed.margin) / cfg.power, 0)} EUR/MW-año · sensibilidad aplicada`, COLORS.blue, "€"),
+    kpiCard("Precio de compra / venta", `${formatNumber(compressed.buy, 1)} / ${formatNumber(compressed.sell, 1)}`, "€/MWh capturados tras compresión", COLORS.orange, "⇄")
+  ].join("");
+
+  const coverage = ratio >= .999 ? "El objetivo de horas se cubre dentro del histórico elegido." : `El histórico solo permite cubrir el ${formatNumber(ratio * 100, 1)} % del objetivo bajo estas restricciones.`;
+  $("#system-insight").textContent = `Con ${formatNumber(cfg.power, 0)} MW adicionales, ${formatNumber(cfg.hours, 0)} horas equivalentes y ${formatNumber(cfg.duration, 1)} h de duración, el escenario desplaza ${formatTwh(annual(compressed.pumping))} de demanda de bombeo hacia las horas más baratas y entrega ${formatTwh(annual(compressed.generation))} en las más caras. ${coverage} El margen pasa de ${formatCompact(annual(raw.margin))} € sin compresión a ${formatCompact(annual(compressed.margin))} € con una compresión hipotética del diferencial del ${formatNumber(cfg.compression * 100, 0)} %.`;
+
+  plot("system-volume-chart", [
+    { type: "bar", name: "Generación adicional", x: months, y: months.map(month => monthly.get(month).generation / 1000), marker: { color: COLORS.teal }, hovertemplate: "%{x}<br><b>%{y:,.0f} GWh</b><extra>Generación</extra>" },
+    { type: "bar", name: "Bombeo adicional", x: months, y: months.map(month => -monthly.get(month).pumping / 1000), customdata: months.map(month => monthly.get(month).pumping / 1000), marker: { color: COLORS.purple }, hovertemplate: "%{x}<br><b>%{customdata:,.0f} GWh</b><extra>Bombeo</extra>" }
+  ], { barmode: "relative", yaxis: { title: "GWh", zeroline: true }, xaxis: { title: `Periodo de referencia · ${selectedLabel}` }, legend: { orientation: "h", y: 1.13 } });
+  plot("system-sensitivity-chart", [{ type: "scatter", mode: "lines+markers", x: sensitivities.map(value => `${formatNumber(value * 100, 0)} %`), y: sensitivities.map(value => annual(systemMargin(selection.selected, value).margin) / 1e6), line: { color: COLORS.orange, width: 3 }, marker: { color: COLORS.orange, size: 8 }, hovertemplate: "Compresión %{x}<br><b>%{y:,.2f} M€ / año</b><extra></extra>" }], { showlegend: false, yaxis: { title: "Margen de energía (M€ / año)" }, xaxis: { title: "Compresión hipotética del diferencial" } });
+  const rows = [
+    ["Periodo de precios", selectedLabel, "Precios horarios OMIE precargados; no altera su formación."],
+    ["Objetivo de generación", formatTwh(annual(selection.targetGeneration)), `${formatNumber(cfg.hours, 0)} h equivalentes/año × ${formatNumber(cfg.power, 0)} MW.`],
+    ["Generación simulada", formatTwh(annual(compressed.generation)), `${formatNumber(ratio * 100, 1)} % del objetivo alcanzado.`],
+    ["Bombeo simulado", formatTwh(annual(compressed.pumping)), `Rendimiento de ciclo aplicado: ${formatNumber(cfg.efficiency * 100, 0)} %.`],
+    ["Margen sin compresión", `${formatCompact(annual(raw.margin))} € / año`, "Caso precio-aceptante; solo energía, sin SSAA ni OPEX."],
+    ["Margen con sensibilidad", `${formatCompact(annual(compressed.margin))} € / año`, `Diferencial de cada ciclo comprimido en ${formatNumber(cfg.compression * 100, 0)} % hacia su punto medio.`],
+    ["Ciclos seleccionados", formatNumber(selection.selected.length), "Ciclos diarios priorizados por margen histórico por MWh generado."]
+  ];
+  $("#system-table").innerHTML = rows.map(row => `<tr><td>${escapeHtml(row[0])}</td><td class="num"><strong>${escapeHtml(row[1])}</strong></td><td>${escapeHtml(row[2])}</td></tr>`).join("");
+}
+
 function renderAll() {
-  renderSummary(); renderPlants(); renderEnergy(); renderMarkets(); renderQuality(); calculateForecast();
+  renderSummary(); renderPlants(); renderEnergy(); renderMarkets(); renderQuality(); calculateForecast(); renderSystem();
 }
 
 function updateFilters() {
@@ -536,6 +663,7 @@ function initTabs() {
     $$(".tab-panel").forEach(panel => panel.classList.toggle("is-active", panel.id === button.dataset.tab));
     history.replaceState(null, "", `#${button.dataset.tab}`);
     if (button.dataset.tab === "operacion") renderOperation();
+    if (button.dataset.tab === "sistema") renderSystem();
     setTimeout(() => window.dispatchEvent(new Event("resize")), 20);
   }));
   const target = location.hash.slice(1);
@@ -567,6 +695,7 @@ async function init() {
     initFilters(); initTabs(); initOperation();
     $("#storage-mode").addEventListener("change", toggleStorageMode);
     $("#forecast-form").addEventListener("submit", calculateForecast);
+    $("#system-form").addEventListener("submit", renderSystem);
     $("#download-csv").addEventListener("click", downloadCsv);
     renderAll();
     $("#loading").classList.add("is-hidden");

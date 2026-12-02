@@ -22,6 +22,14 @@ servicios publicadas para la unidad (diario/P48, restricciones, RR, mFRR y
 aFRR). Es una reconstrucción a partir de programación publicada: no es SCADA,
 ni convierte por sí sola una hora sin programa en una indisponibilidad.
 
+La pestaña **Sistema** incorpora el simulador de **penetración adicional PHES**.
+Permite ensayar potencia nueva, horas equivalentes de turbinación, duración y
+rendimiento sobre los precios horarios históricos. Devuelve generación y
+bombeo adicionales, perfil mensual, precios capturados y una sensibilidad
+explícita de compresión del diferencial. La operación es un escenario
+precio-aceptante; la compresión es una hipótesis visible de canibalización, no
+una predicción de formación de precio ni una liquidación observada.
+
 La demo es educativa: los históricos siguen la metodología del repositorio y
 los escenarios futuros son orientativos, no una oferta de mercado ni una
 previsión financiera garantizada.
@@ -194,6 +202,24 @@ de precios futura. Los SSAA parten de la mediana anualizada observada en el
 periodo elegido, modulada por el escenario del usuario.
 
 ## 6. Cómo interpretar los resultados
+
+### Simulador de penetración PHES
+
+El módulo **Sistema** responde a preguntas de escala: dónde se habría
+concentrado la energía de una nueva flota de bombeo, qué volumen habría
+absorbido en las horas baratas y qué energía habría entregado en las caras.
+Para cada día del histórico, selecciona los tramos de compra y venta de mayor
+margen, limitada por potencia, duración y rendimiento; después prioriza los
+ciclos diarios por margen por MWh hasta alcanzar las horas equivalentes
+solicitadas.
+
+El resultado de margen es exclusivamente de energía. No incluye servicios de
+ajuste, OPEX, CAPEX, red, restricciones hidráulicas, vertidos evitados ni una
+reacción endógena del mercado. El control de **compresión del diferencial**
+reduce de forma simétrica los precios de compra y venta hacia el punto medio de
+cada ciclo. Sirve para explorar la sensibilidad a canibalización; no debe
+interpretarse como una estimación causal del impacto de nueva potencia sobre el
+precio OMIE.
 
 **Distingue siempre la clase de dato.** Cada fila del detalle lleva una:
 

@@ -79,6 +79,7 @@
       <button class="tab operation-tab" data-tab="operacion" type="button">Operación <span>NUEVO</span></button>
       <button class="tab" data-tab="mercados" type="button">Mercados</button>
       <button class="tab forecast-tab" data-tab="prevision" type="button">Previsión <span>NUEVO</span></button>
+      <button class="tab system-tab" data-tab="sistema" type="button">Sistema <span>NUEVO</span></button>
       <button class="tab" data-tab="calidad" type="button">Calidad</button>
     </nav>
 
@@ -178,6 +179,34 @@
           <article class="panel assumption-panel"><h3>Hipótesis calculadas</h3><div id="forecast-assumptions"></div></article>
         </div>
       </div>
+    </section>
+
+    <section id="sistema" class="tab-panel">
+      <div class="section-heading"><div><p class="eyebrow">IMPACTO EN EL SISTEMA</p><h2>Penetración adicional PHES</h2></div><p>Despacho histórico de un activo adicional y sensibilidad transparente sobre el diferencial de precio.</p></div>
+      <div class="system-disclaimer"><strong>Lectura correcta:</strong> la operación se optimiza sobre precios OMIE históricos. La compresión de diferencial es una hipótesis de sensibilidad, no una predicción de formación de precio ni una liquidación observada.</div>
+      <div class="system-layout">
+        <form id="system-form" class="panel system-form">
+          <div class="panel-heading"><div><h3>Escenario de potencia adicional</h3><p>Los filtros generales determinan el histórico de referencia.</p></div></div>
+          <div class="form-grid">
+            <label class="form-span">Potencia adicional de turbinación (MW)<input id="system-power" type="number" min="50" max="20000" step="50" value="3000"></label>
+            <label>Horas equivalentes/año<input id="system-hours" type="number" min="100" max="6000" step="50" value="2000"></label>
+            <label>Duración útil (h)<input id="system-duration" type="number" min="1" max="18" step="0.5" value="8"></label>
+            <label>Rendimiento de ciclo (%)<input id="system-efficiency" type="number" min="40" max="95" step="1" value="78"></label>
+            <label>Compresión del diferencial (%)<input id="system-compression" type="number" min="0" max="80" step="1" value="15"></label>
+          </div>
+          <button class="primary-button" type="submit">Simular impacto operativo</button>
+        </form>
+        <div class="system-results">
+          <div class="system-note"><span>Escenario físico + económico</span> El modelo selecciona ciclos diarios con mayor margen dentro del periodo elegido, limitado por potencia, duración y rendimiento.</div>
+          <div id="system-kpis" class="kpi-grid kpi-grid-two"></div>
+          <article class="panel system-insight"><h3>Qué significa el resultado</h3><p id="system-insight"></p></article>
+        </div>
+      </div>
+      <div class="chart-grid">
+        <article class="panel"><div class="panel-heading"><div><h3>Volumen desplazado por mes</h3><p>Generación adicional y consumo de bombeo del escenario seleccionado</p></div></div><div id="system-volume-chart" class="chart chart-tall"></div></article>
+        <article class="panel"><div class="panel-heading"><div><h3>Sensibilidad a canibalización</h3><p>Margen anual de energía al estrechar de forma hipotética el diferencial capturado</p></div></div><div id="system-sensitivity-chart" class="chart chart-tall"></div></article>
+      </div>
+      <article class="panel table-panel"><div class="panel-heading"><div><h3>Resultados y trazabilidad del escenario</h3><p>Magnitudes anualizadas para el periodo de precio seleccionado</p></div></div><div class="table-wrap"><table><thead><tr><th>Concepto</th><th class="num">Resultado</th><th>Interpretación</th></tr></thead><tbody id="system-table"></tbody></table></div></article>
     </section>
 
     <section id="calidad" class="tab-panel">
